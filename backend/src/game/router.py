@@ -19,27 +19,82 @@ def iniciar_partida(authorization: str = Header(None)):
 
 @router.post("/end")
 def registrar_puntuacion(data: dict, authorization: str = Header(None)):
-    if not authorization: raise HTTPException(401, "Token requerido")
-    try: payload = decode_token(authorization)
-    except: raise HTTPException(401, "Token invalido")
 
-    # ← VULNERABLE: acepta el score calculado por el cliente
-    score         = data.get("score", 0)
-    session_token = data.get("session_token", "")
+    if not authorization:
+        raise HTTPException(401, "Token requerido")
+
+    try:
+        payload = decode_token(authorization)
+    except:
+        raise HTTPException(401, "Token inválido")
+
+    # Datos reales del juego
+    coins_collected = data.get("coins_collected", 0)
     level_reached = data.get("level_reached", 1)
+    time_remaining = data.get("time_remaining", 0)
+
+    session_token = data.get("session_token", "")
+
+    # Validaciones básicas
+    if coins_collected < 0 or level_reached < 1:
+        raise HTTPException(400, "Datos inválidos")
 
     conn = sqlite3.connect("game.db")
+
     partida = conn.execute(
-        "SELECT usado, jugador_id FROM partidas WHERE session_token=?", (session_token,)
+        """
+        SELECT usado, jugador_id
+        FROM partidas
+        WHERE session_token=?
+        """,
+        (session_token,)
     ).fetchone()
-    if not partida: conn.close(); raise HTTPException(400, "Sesion invalida")
-    if partida[0]: conn.close(); raise HTTPException(400, "Sesion ya registrada")
-    # ← VULNERABLE: no verifica que session_token pertenezca al player_id del JWT
+
+    if not partida:
+        conn.close()
+        raise HTTPException(400, "Sesión inválida")
+
+    # Ya usada
+    if partida[0]:
+        conn.close()
+        raise HTTPException(400, "Sesión ya registrada")
+
+    # VALIDACIÓN IMPORTANTE
+    # El token debe pertenecer al jugador autenticado
+    if partida[1] != payload["player_id"]:
+        conn.close()
+        raise HTTPException(403, "No autorizado")
+
+    # SCORE CALCULADO EN BACKEND
+    score = (
+        (coins_collected * 100) +
+        (level_reached * 500) +
+        (time_remaining * 10)
+    )
 
     conn.execute(
-        "INSERT INTO puntuaciones (jugador_id, score, level_reached, estado, created_at) VALUES (?,?,?,'valida',?)",
-        (payload["player_id"], score, level_reached, time.time())
+        """
+        INSERT INTO puntuaciones
+        (jugador_id, score, level_reached, estado, created_at)
+        VALUES (?, ?, ?, 'valida', ?)
+        """,
+        (
+            payload["player_id"],
+            score,
+            level_reached,
+            time.time()
+        )
     )
-    conn.execute("UPDATE partidas SET usado=1 WHERE session_token=?", (session_token,))
-    conn.commit(); conn.close()
-    return {"mensaje": "Puntuacion registrada", "score": score}
+
+    conn.execute(
+        "UPDATE partidas SET usado=1 WHERE session_token=?",
+        (session_token,)
+    )
+
+    conn.commit()
+    conn.close()
+
+    return {
+        "mensaje": "Puntuación registrada correctamente",
+        "score": score
+    }

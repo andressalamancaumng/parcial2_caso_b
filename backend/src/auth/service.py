@@ -1,24 +1,86 @@
-"""Servicio de auth — CON VULNERABILIDADES INTENCIONALES"""
-import hashlib, uuid, jwt
-from datetime import datetime
+"""Servicio de auth — CORREGIDO"""
 
-# ← VULNERABLE: hardcodeado
-JWT_SECRET = "pixelforge123"
-DB_CREDS = {"user": "admin", "password": "postgres123"}
+import os
+import uuid
+from datetime import datetime, timedelta
+from jose import jwt, JWTError
+from passlib.context import CryptContext
+from dotenv import load_dotenv
+
+# Cargar variables de entorno
+load_dotenv()
+
+# JWT secret desde .env
+JWT_SECRET = os.getenv("JWT_SECRET")
+ALGORITHM = "HS256"
+
+# Contexto bcrypt
+pwd_context = CryptContext(
+    schemes=["bcrypt"],
+    deprecated="auto"
+)
+
+# Credenciales desde variables de entorno
+DB_CREDS = {
+    "user": os.getenv("DB_USER"),
+    "password": os.getenv("DB_PASS")
+}
+
 
 def hash_password(password: str) -> str:
-    # ← VULNERABLE: SHA1 sin sal
-    return hashlib.sha1(password.encode()).hexdigest()
+    """
+    Genera hash seguro usando bcrypt.
+    """
+    return pwd_context.hash(password)
+
 
 def verify_password(plain: str, hashed: str) -> bool:
-    return hashlib.sha1(plain.encode()).hexdigest() == hashed
+    """
+    Verifica contraseña contra hash bcrypt.
+    """
+    return pwd_context.verify(plain, hashed)
+
 
 def create_token(data: dict) -> str:
-    # ← VULNERABLE: sin exp ni jti
-    return jwt.encode(data.copy(), JWT_SECRET, algorithm="HS256")
+    """
+    Genera JWT seguro con:
+    - exp
+    - iat
+    - jti
+    """
+
+    payload = data.copy()
+
+    now = datetime.utcnow()
+
+    payload.update({
+        "iat": now,
+        "exp": now + timedelta(hours=1),
+        "jti": str(uuid.uuid4())
+    })
+
+    return jwt.encode(
+        payload,
+        JWT_SECRET,
+        algorithm=ALGORITHM
+    )
+
 
 def decode_token(token: str) -> dict:
+    """
+    Decodifica y valida JWT.
+    """
+
     try:
-        return jwt.decode(token.replace("Bearer ", ""), JWT_SECRET, algorithms=["HS256"])
-    except Exception as e:
-        raise ValueError(str(e))
+        token = token.replace("Bearer ", "")
+
+        payload = jwt.decode(
+            token,
+            JWT_SECRET,
+            algorithms=[ALGORITHM]
+        )
+
+        return payload
+
+    except JWTError:
+        raise ValueError("Token inválido o expirado")
